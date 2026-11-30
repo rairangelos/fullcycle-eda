@@ -1,0 +1,67 @@
+### Chamadas prontas para testar o ecossistema (extensao REST Client do VS Code ou IntelliJ HTTP Client)
+### Contas criadas pelo seed (mesmos ids e saldos nos bancos do Wallet Core e do Balances):
+###   conta 1 (John Doe): a1a1b2c3-0000-4000-8000-000000000001  saldo inicial 1000
+###   conta 2 (Jane Doe): a1a1b2c3-0000-4000-8000-000000000002  saldo inicial 500
+
+@walletUrl = http://localhost:8080
+@balancesUrl = http://localhost:3003
+@account1 = a1a1b2c3-0000-4000-8000-000000000001
+@account2 = a1a1b2c3-0000-4000-8000-000000000002
+
+### 1) Balances: saldo atual da conta 1
+GET {{balancesUrl}}/balances/{{account1}}
+
+### 2) Balances: saldo atual da conta 2
+GET {{balancesUrl}}/balances/{{account2}}
+
+### 3) Wallet Core: transfere 100 da conta 1 para a conta 2 (publica BalanceUpdated no Kafka)
+POST {{walletUrl}}/transactions
+Content-Type: application/json
+
+{
+  "account_id_from": "{{account1}}",
+  "account_id_to": "{{account2}}",
+  "amount": 100
+}
+
+### 4) Balances: conferir que o saldo da conta 1 caiu 100 (rode 1 e 2 de novo)
+GET {{balancesUrl}}/balances/{{account1}}
+
+### 5) Balances: conta inexistente (404)
+GET {{balancesUrl}}/balances/conta-inexistente
+
+### ---------------------------------------------------------------------------
+### Fluxo completo com cliente e conta novos
+### ---------------------------------------------------------------------------
+
+### 6) Wallet Core: cria um cliente
+# @name createClient
+POST {{walletUrl}}/clients
+Content-Type: application/json
+
+{
+  "name": "Maria",
+  "email": "maria@example.com"
+}
+
+### 7) Wallet Core: cria uma conta para o cliente criado
+# @name createAccount
+POST {{walletUrl}}/accounts
+Content-Type: application/json
+
+{
+  "client_id": "{{createClient.response.body.ID}}"
+}
+
+### 8) Wallet Core: transfere 50 da conta 2 para a conta nova
+POST {{walletUrl}}/transactions
+Content-Type: application/json
+
+{
+  "account_id_from": "{{account2}}",
+  "account_id_to": "{{createAccount.response.body.ID}}",
+  "amount": 50
+}
+
+### 9) Balances: saldo da conta nova (deve ser 50)
+GET {{balancesUrl}}/balances/{{createAccount.response.body.ID}}

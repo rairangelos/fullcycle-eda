@@ -1,33 +1,91 @@
-version: '3'
-
 services:
-  goapp: 
+  # ---------------------------------------------------------------------------
+  # Wallet Core (produtor): API em Go que cria transacoes e publica eventos
+  # ---------------------------------------------------------------------------
+  goapp:
     build: .
     platform: linux/amd64
-    volumes:
-      - .:/app
+    container_name: walletcore
     ports:
-      - 8080:8080
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    restart: on-failure
 
   mysql:
     image: mysql:5.7
     platform: linux/amd64
+    container_name: wallet-db
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: wallet
       MYSQL_PASSWORD: root
-    ports:
-      - 3306:3306
     volumes:
-      - .docker/mysql:/var/lib/mysql
+      # Migrations e seeds executados automaticamente na primeira inicializacao
+      - ./docker/wallet-db:/docker-entrypoint-initdb.d
+      - wallet-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
 
+  # ---------------------------------------------------------------------------
+  # Balances (consumidor): le o topico "balances" e expoe GET /balances/{id}
+  # ---------------------------------------------------------------------------
+  balances:
+    build: ./balances
+    container_name: balances
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: 3003
+      DB_HOST: balances-db
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: balances
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC: balances
+      KAFKA_GROUP_ID: balances-service
+    depends_on:
+      balances-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    restart: on-failure
+
+  balances-db:
+    image: mysql:5.7
+    platform: linux/amd64
+    container_name: balances-db
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: balances
+    volumes:
+      # Migrations e seeds executados automaticamente na primeira inicializacao
+      - ./docker/balances-db:/docker-entrypoint-initdb.d
+      - balances-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Kafka
+  # ---------------------------------------------------------------------------
   zookeeper:
     image: "confluentinc/cp-zookeeper:6.1.0"
     container_name: zookeeper
     ports:
-      - 2181:2181
+      - "2181:2181"
     environment:
-      TZ: Sao_Paulo/Brazil
+      TZ: America/Sao_Paulo
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
 
@@ -37,12 +95,10 @@ services:
     depends_on:
       - zookeeper
     ports:
-    # Exposes 9092 for external connections to the broker
-    # Use kafka:29092 for connections internal on the docker network
-    # See https://rmoff.net/2018/08/02/kafka-listeners-explained/ for details
-      - '9092:9092'
+      # 9092 para conexoes de fora do Docker; dentro da rede use kafka:29092
+      - "9092:9092"
     environment:
-      TZ: Sao_Paulo/Brazil
+      TZ: America/Sao_Paulo
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
@@ -53,21 +109,46 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 100
-      CONFLUENT_METRICS_ENABLE: 'false'
+      CONFLUENT_METRICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "kafka:29092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
 
+  # Cria os topicos usados pelo Wallet Core antes dos servicos subirem
+  kafka-init:
+    image: "confluentinc/cp-enterprise-kafka:6.1.0"
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic transactions --partitions 1 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic balances --partitions 1 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:29092 --list
+
+  # Painel web do Kafka (opcional, pesado): docker compose --profile monitoring up -d
   control-center:
     image: confluentinc/cp-enterprise-control-center:7.3.0
     hostname: control-center
     container_name: control-center
+    profiles: ["monitoring"]
     depends_on:
       - kafka
     ports:
       - "9021:9021"
     environment:
-      CONTROL_CENTER_BOOTSTRAP_SERVERS: 'kafka:29092'
+      CONTROL_CENTER_BOOTSTRAP_SERVERS: "kafka:29092"
       CONTROL_CENTER_REPLICATION_FACTOR: 1
       CONTROL_CENTER_INTERNAL_TOPICS_PARTITIONS: 1
       CONTROL_CENTER_MONITORING_INTERCEPTOR_TOPIC_PARTITIONS: 1
       CONFLUENT_METRICS_TOPIC_REPLICATION: 1
       PORT: 9021
-  
+
+volumes:
+  wallet-db-data:
+  balances-db-data:

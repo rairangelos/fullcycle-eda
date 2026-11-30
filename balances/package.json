@@ -1,0 +1,14 @@
+{
+  "name": "balances",
+  "version": "1.0.0",
+  "description": "Microsservico Balances: consome eventos BalanceUpdated do Wallet Core via Kafka e expoe o saldo das contas",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "kafkajs": "^2.2.4",
+    "mysql2": "^3.11.5"
+  }
+}
